@@ -53,6 +53,8 @@ export async function fec(ctx: Ctx, p: Politician) {
   const committeeId = committees[0]?.committee_id as string | undefined;
   if (!committeeId) ctx.log.notes.push(`FEC: no principal committee is listed for ${p.fec_candidate_id}; only totals were read.`);
 
+  const kept: string[] = [];
+  let giftsRead = false;
   for (const cycle of fecCycles(p.election_date, ctx.now)) {
     const totals = ((await ctx.http.json(`${base}/candidate/${p.fec_candidate_id}/totals/?cycle=${cycle}&${key}`)) as Json).results?.[0] as
       | Record<string, number | string | null>
@@ -100,9 +102,9 @@ export async function fec(ctx: Ctx, p: Politician) {
     bump(ctx.log, "fec_summaries");
 
     if (!committeeId) continue;
-    const gifts = (((await ctx.http.json(
+    const gifts = latestFiledGifts((((await ctx.http.json(
       `${base}/schedules/schedule_a/?committee_id=${committeeId}&two_year_transaction_period=${cycle}&is_individual=true&sort=-contribution_receipt_amount&per_page=100&${key}`,
-    )) as Json).results ?? []) as Record<string, unknown>[];
+    )) as Json).results ?? []) as Record<string, unknown>[]);
     const rows = gifts
       .filter((row) => row.sub_id && row.contributor_name)
       .map((row) => ({
@@ -118,8 +120,47 @@ export async function fec(ctx: Ctx, p: Politician) {
         source_url: (row.pdf_url as string) ?? `https://www.fec.gov/data/receipts/?committee_id=${committeeId}`,
         external_id: `fec:${row.sub_id}`,
       }));
+    for (const row of rows) kept.push(row.external_id);
     bump(ctx.log, "fec_contributions", await upsert(ctx.db, "tx_contributions", rows, "external_id"));
+    giftsRead = true;
   }
+  if (giftsRead) bump(ctx.log, "fec_contributions_removed", await removeReplacedGifts(ctx, p.id, kept));
+}
+
+/**
+ * The FEC lists a gift once for every version of the report that carries it, so an amended report
+ * repeats every gift of the original. Only the newest filing of each report counts, and a gift with
+ * the same transaction ID, donor, date and amount in two reports is listed once.
+ */
+export function latestFiledGifts(rows: Record<string, unknown>[]) {
+  const reportOf = (row: Record<string, unknown>) => `${row.report_year ?? ""}:${row.report_type ?? ""}`;
+  const newest = new Map<string, number>();
+  for (const row of rows) {
+    const filing = Number(row.file_number ?? 0);
+    if (filing > (newest.get(reportOf(row)) ?? 0)) newest.set(reportOf(row), filing);
+  }
+  const seen = new Set<string>();
+  return rows.filter((row) => {
+    if (Number(row.file_number ?? 0) !== (newest.get(reportOf(row)) ?? 0)) return false;
+    if (!row.transaction_id) return true;
+    const id = [row.transaction_id, row.contributor_name, row.contribution_receipt_date, row.contribution_receipt_amount].join("|");
+    if (seen.has(id)) return false;
+    seen.add(id);
+    return true;
+  });
+}
+
+/** FEC gifts stored on an earlier run that this run no longer lists, such as rows of a replaced report. */
+async function removeReplacedGifts(ctx: Ctx, politicianId: string, kept: string[]) {
+  const { data, error } = await ctx.db.from("tx_contributions").select("external_id").eq("politician_id", politicianId).like("external_id", "fec:%");
+  if (error) throw new Error(`tx_contributions: ${error.message}`);
+  const keep = new Set(kept);
+  const stale = ((data ?? []) as { external_id: string }[]).map((row) => row.external_id).filter((id) => !keep.has(id));
+  for (let i = 0; i < stale.length; i += 200) {
+    const { error: deleteError } = await ctx.db.from("tx_contributions").delete().in("external_id", stale.slice(i, i + 200));
+    if (deleteError) throw new Error(`tx_contributions: ${deleteError.message}`);
+  }
+  return stale.length;
 }
 
 // --- Congress.gov: bills the senator sponsored or co-sponsored.

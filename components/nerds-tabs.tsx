@@ -192,6 +192,7 @@ export function NerdsTabs({
   const votes = teasers.find((teaser) => teaser.id === "voting_record");
   const money = teasers.find((teaser) => teaser.id === "donations");
   const recordNote = officeRecordNote(office);
+  const federal = summary?.source_name === "Federal Election Commission";
 
   const tabs: { id: Tab; label: string }[] = [
     { id: "upcoming", label: "Upcoming" },
@@ -336,17 +337,21 @@ export function NerdsTabs({
                 </dd>
               </div>
               <div className="rounded-2xl border border-border bg-card px-5 py-4">
-                <dt className="sr-only">Small donors</dt>
+                <dt className="sr-only">{federal ? "Small donors" : "Not itemized"}</dt>
                 <dd className="flex flex-col gap-0.5">
                   <span className="text-3xl font-black">{share(summary.individual_unitemized, summary.receipts)}</span>
-                  <span className="text-sm font-semibold text-muted-foreground">from donors giving $200 or less</span>
+                  <span className="text-sm font-semibold text-muted-foreground">
+                    {federal ? "from donors giving $200 or less" : "from gifts not itemized by name"}
+                  </span>
                 </dd>
               </div>
               <div className="rounded-2xl border border-border bg-card px-5 py-4">
                 <dt className="sr-only">From Texas</dt>
                 <dd className="flex flex-col gap-0.5">
                   <span className="text-3xl font-black">{share(summary.in_state_itemized, summary.state_itemized_total)}</span>
-                  <span className="text-sm font-semibold text-muted-foreground">of itemized individual dollars from Texas</span>
+                  <span className="text-sm font-semibold text-muted-foreground">
+                    {federal ? "of itemized individual dollars from Texas" : "of itemized dollars from Texas"}
+                  </span>
                 </dd>
               </div>
             </dl>
