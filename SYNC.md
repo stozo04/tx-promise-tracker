@@ -106,6 +106,11 @@ never falls back to a name search.
   up to the one that holds today. The 2026 winner loads 2026 through the end of 2026, then 2026
   and 2028 in 2027-2028, and so on. Fundraising for the next election shows up as soon as its
   cycle starts. The page shows the latest cycle. TEC uses the same rule.
+- **FEC gifts come from the newest filing of each report.** The FEC lists a gift once for every
+  version of a report, so an amended report repeats the original's gifts. Sync keeps only rows
+  from the newest filing of each report (`report_year` and `report_type`), lists a committee
+  transaction ID once (`latestFiledGifts` in `federal.ts`), and removes the official's stored FEC
+  gifts that the run no longer lists (`fec_contributions_removed`).
 - **Congress.gov rows are refreshed on every run.** They are upserted on `external_id`, so `title`
   and `result` (the latest action, for example "Became Public Law No: 120-3. (2027-05-01)") follow
   the bill until it is enacted or dies. `promise_id` and `what_it_does` are never sent, so a link
@@ -406,7 +411,7 @@ In a `finally` block, so it runs even after errors:
 | --- | --- |
 | `finished_at` | When the run ended |
 | `triggered_by` | `button` or `schedule` |
-| `counts` | `fec_summaries`, `fec_contributions`, `congress_sponsored`, `congress_cosponsored`, `senate_votes`, `house_votes`, `house_journal_days`, `tlo_bills`, `governor_actions`, `executive_orders`, `senate_journal_votes`, `senate_journal_days`, `tec_reports`, `tec_files_read`, `tec_batches_read`, `tec_refused`, `tec_summaries`, `tec_contributions`, `topic_bills_checked`, `topic_posts_checked`, `topic_matches`, `events_added`, `events_changed` |
+| `counts` | `fec_summaries`, `fec_contributions`, `fec_contributions_removed`, `congress_sponsored`, `congress_cosponsored`, `senate_votes`, `house_votes`, `house_journal_days`, `tlo_bills`, `governor_actions`, `executive_orders`, `senate_journal_votes`, `senate_journal_days`, `tec_reports`, `tec_files_read`, `tec_batches_read`, `tec_refused`, `tec_summaries`, `tec_contributions`, `topic_bills_checked`, `topic_posts_checked`, `topic_matches`, `events_added`, `events_changed` |
 | `errors` | `{ source, message }` for each source that failed |
 | `notes` | One line per skipped source, missing ID, or backlog |
 
@@ -457,7 +462,7 @@ deno test --allow-read --node-modules-dir=none supabase/functions/tx_sync/tests/
 deno run --allow-net --allow-env=DATA_GOV_KEY --node-modules-dir=none scripts/sync-live-check.ts
 ```
 
-The tests run on real pages saved from each source (`tests/fixtures`): 63 tests, of which G1 to G10
+The tests run on real pages saved from each source (`tests/fixtures`): 64 tests, of which G1 to G10
 cover the event sources, the refresh rule, "Not loaded yet", and hearing bill links. S3 checks that
 no stage reads a campaign site, its sitemap, its pages or its events page, and that the Events page
 names no campaign source as "not loaded". G2 also covers

@@ -4,7 +4,7 @@ import { assert, assertEquals, assertExists, assertRejects } from "jsr:@std/asse
 
 import { congressBillUrl, congressOn, ordinal as ordinalSuffix, sourceHref, unloadedSources } from "../../../../lib/event-sources.ts";
 import { cooldownRemaining, nextCentralMidnight, runErrors, runNotes, syncSummary } from "../../../../lib/sync.ts";
-import { allPages, congressBillRow, fecCycles, menuVotes, MAX_VOTES_PER_SYNC, nextPageUrl, senateSessions, senateVoteRow } from "../federal.ts";
+import { allPages, congressBillRow, fecCycles, latestFiledGifts, menuVotes, MAX_VOTES_PER_SYNC, nextPageUrl, senateSessions, senateVoteRow } from "../federal.ts";
 import { executiveOrdersIn, GOVERNOR_REPORTS, governorActionDate, monthsSince, ordersPrefix, parseArchivePosts } from "../governor.ts";
 import { officeContext, parseJournalDays, positionOf, recordVotesInDay } from "../journal.ts";
 import { parseSenateRollCalls, presidingVote } from "../senate_journal.ts";
@@ -482,6 +482,27 @@ Deno.test("B2: the FEC cycle rule loads the winning cycle and every cycle after 
   assertEquals(fecCycles("2026-11-03", new Date("2027-03-01T00:00:00Z")), [2026, 2028]);
   assertEquals(fecCycles("2026-11-03", new Date("2032-10-01T00:00:00Z")), [2026, 2028, 2030, 2032]);
   assertEquals(fecCycles("2026-11-03", new Date("2026-05-01T00:00:00Z")), [2026]);
+});
+
+Deno.test("B2: a gift repeated by an amended FEC report is listed once, from the newest filing", () => {
+  const gift = (sub_id: string, file_number: number, report_type: string, transaction_id: string, contributor_name = "PRICE, ROBERT E.") => ({
+    sub_id,
+    file_number,
+    report_type,
+    report_year: 2026,
+    transaction_id,
+    contributor_name,
+    contribution_receipt_date: "2026-06-01",
+    contribution_receipt_amount: 14000,
+  });
+  const rows = [
+    gift("a", 1997887, "Q2", "SA11AI.1"),
+    gift("b", 2027577, "Q2", "SA11AI.1"),
+    gift("c", 2027577, "Q2", "SA11AI.2"),
+    gift("d", 2027782, "Q3", "SA11AI.1"),
+    gift("e", 2027782, "Q3", "SA11AI.1", "CARTER, TIMOTHY A."),
+  ];
+  assertEquals(latestFiledGifts(rows).map((row) => row.sub_id), ["b", "c", "e"]);
 });
 
 // --- C1. One run per calendar day in Central time.
