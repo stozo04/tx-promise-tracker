@@ -4,7 +4,8 @@ import { assert, assertEquals, assertExists, assertRejects } from "jsr:@std/asse
 
 import { congressBillUrl, congressOn, ordinal as ordinalSuffix, sourceHref, unloadedSources } from "../../../../lib/event-sources.ts";
 import { cooldownRemaining, nextCentralMidnight, runErrors, runNotes, syncSummary } from "../../../../lib/sync.ts";
-import { allPages, congressBillRow, fecCycles, latestFiledGifts, menuVotes, MAX_VOTES_PER_SYNC, nextPageUrl, senateSessions, senateVoteRow } from "../federal.ts";
+import { employerKey, groupEmployers, isEmployer } from "../employers.ts";
+import { allPages, congressBillRow, fecCycles, fecEmployers, latestFiledGifts, menuVotes, MAX_VOTES_PER_SYNC, nextPageUrl, senateSessions, senateVoteRow } from "../federal.ts";
 import { executiveOrdersIn, GOVERNOR_REPORTS, governorActionDate, monthsSince, ordersPrefix, parseArchivePosts } from "../governor.ts";
 import { officeContext, parseJournalDays, positionOf, recordVotesInDay } from "../journal.ts";
 import { parseSenateRollCalls, presidingVote } from "../senate_journal.ts";
@@ -462,14 +463,14 @@ Deno.test("B1: a cycle's summary leaves out replaced reports and links the lates
   const parts: { report_id: number; itemized_total: number; in_state_total: number; employers: Record<string, number>; top_gifts: ReturnType<typeof gift>[] }[] = [
     { report_id: 1, itemized_total: 90, in_state_total: 45, employers: { ACME: 50 }, top_gifts: [gift("a", 1, 50)] },
     { report_id: 2, itemized_total: 450, in_state_total: 400, employers: { ACME: 400 }, top_gifts: [gift("b", 2, 400)] },
-    { report_id: 3, itemized_total: 540, in_state_total: 270, employers: { ACME: 100, BETA: 300 }, top_gifts: [gift("c", 3, 300)] },
+    { report_id: 3, itemized_total: 540, in_state_total: 270, employers: { ACME: 100, BETA: 300, "ACME, INC.": 175 }, top_gifts: [gift("c", 3, 300)] },
   ];
   const result = summarize("p1", 2026, reports, parts)!;
   assertEquals(result.summary.receipts, 700);
   assertEquals(result.summary.individual_unitemized, 70);
   assertEquals(result.summary.state_itemized_total, 630);
   assertEquals(result.summary.in_state_itemized, 315);
-  assertEquals(result.summary.top_employers, [{ employer: "BETA", total: 300 }, { employer: "ACME", total: 150 }]);
+  assertEquals(result.summary.top_employers, [{ employer: "ACME, INC.", total: 325 }, { employer: "BETA", total: 300 }]);
   assertEquals(result.summary.source_url, tecReportUrl(3, "2026-10-29"));
   assertEquals(result.gifts.map((g) => g.external_id), ["tec:c", "tec:a"]);
   assertEquals(summarize("p1", 2030, reports, parts), null);
@@ -503,6 +504,84 @@ Deno.test("B2: a gift repeated by an amended FEC report is listed once, from the
     gift("e", 2027782, "Q3", "SA11AI.1", "CARTER, TIMOTHY A."),
   ];
   assertEquals(latestFiledGifts(rows).map((row) => row.sub_id), ["b", "c", "e"]);
+});
+
+
+Deno.test("B3: legal endings, punctuation, a leading THE, and & or AND give one employer", () => {
+  for (const name of ["GOOGLE", "Google LLC", "GOOGLE, INC.", "GOOGLE INC", "google  l.l.c.", "Google Corp.", "GOOGLE CORPORATION", "THE GOOGLE CO"]) {
+    assertEquals(employerKey(name), "GOOGLE", name);
+  }
+  assertEquals(employerKey("GJERSET & LORENZ, LLP"), employerKey("GJERSET AND LORENZ"));
+  assertEquals(employerKey("THE UNIVERSITY OF TEXAS"), employerKey("UNIVERSITY OF TEXAS"));
+  assertEquals(employerKey("HEADWORKS INTERNATIONAL, INC"), employerKey("HEADWORKS INTERNATIONAL INC."));
+  assertEquals(employerKey("CO"), "CO");
+  assertEquals(employerKey("THE"), "THE");
+});
+
+Deno.test("B3: different employers are never merged", () => {
+  const apart = [
+    ["UNIVERSITY OF TEXAS", "UNIVERSITY OF TEXAS AT AUSTIN"],
+    ["MEG", "MEG HEALTHCARE"],
+    ["GOOGLE", "ALPHABET"],
+    ["AMAZON", "AMAZON WEB SERVICES"],
+    ["TEXAS A&M UNIVERSITY", "TEXAS A&M TRANSPORTATION INSTITUTE"],
+    ["MIKE LOVE & ASSOC", "MIKE LOVE & ASSOCIATES"],
+  ];
+  for (const [a, b] of apart) assert(employerKey(a) !== employerKey(b), `${a} / ${b}`);
+});
+
+Deno.test("B3: non-employers are left out, however they are typed", () => {
+  for (const name of ["SELF-EMPLOYED", "Self Employed", "SELF", "NOT EMPLOYED", "NOT-EMPLOYED.", "NONE", "N/A", "RETIRED", "INFORMATION REQUESTED PER BEST EFFORTS", "BEST EFFORTS", "NO EMPLOYER", "NOT APPLICABLE", "UNKNOWN", "--", " ", null]) {
+    assertEquals(isEmployer(name), false, String(name));
+  }
+  for (const name of ["SELF STORAGE INC", "RETIRED TEACHERS ASSOCIATION", "GOOGLE"]) assertEquals(isEmployer(name), true, name);
+});
+
+Deno.test("B3: spellings are added together, labeled with the spelling that gave the most, and the top 10 is cut after", () => {
+  const rows = [
+    { employer: "GOOGLE", total: 126073.19 },
+    { employer: "UNIVERSITY OF TEXAS", total: 95534.58 },
+    { employer: "APPLE, INC.", total: 68141.13 },
+    { employer: "GOOGLE LLC", total: 20000.5 },
+    { employer: "APPLE", total: 70000 },
+    { employer: "SELF-EMPLOYED", total: 900000 },
+    { employer: "THE UNIVERSITY OF TEXAS", total: 4465.42 },
+    { employer: "GOOGLE, INC.", total: 1000 },
+  ];
+  assertEquals(groupEmployers(rows), [
+    { employer: "GOOGLE", total: 147073.69 },
+    { employer: "APPLE", total: 138141.13 },
+    { employer: "UNIVERSITY OF TEXAS", total: 100000 },
+  ]);
+  const many = Array.from({ length: 12 }, (_, i) => ({ employer: `EMPLOYER ${i}`, total: 100 - i }));
+  assertEquals(groupEmployers([...many, { employer: "EMPLOYER 11 LLC", total: 50 }]).map((row) => row.employer), [
+    "EMPLOYER 11",
+    ...many.slice(0, 9).map((row) => row.employer),
+  ]);
+});
+
+Deno.test("B3: FEC employer totals are read across pages, each spelling once, and grouped", async () => {
+  const pages: Record<number, unknown> = {
+    1: { pagination: { pages: 3 }, results: [{ employer: "GOOGLE", total: 100 }, { employer: "SELF-EMPLOYED", total: 500 }, { employer: "UT", total: 60 }] },
+    2: { pagination: { pages: 3 }, results: [{ employer: "GOOGLE LLC", total: 30 }, { employer: "GOOGLE", total: 100 }] },
+    3: { pagination: { pages: 3 }, results: [{ employer: "GOOGLE, INC.", total: 5 }, { employer: null, total: 999 }] },
+  };
+  const asked: string[] = [];
+  const http: Http = {
+    json: (url) => {
+      asked.push(url);
+      return Promise.resolve(pages[Number(new URL(url).searchParams.get("page"))]);
+    },
+    text: () => Promise.reject(new Error("not used")),
+  };
+  assertEquals(await fecEmployers(http, "https://fec.test/by_employer/?per_page=100"), [
+    { employer: "GOOGLE", total: 135 },
+    { employer: "UT", total: 60 },
+  ]);
+  assertEquals(asked.length, 3);
+  asked.length = 0;
+  await fecEmployers(http, "https://fec.test/by_employer/?per_page=100", 2);
+  assertEquals(asked.length, 2);
 });
 
 // --- C1. One run per calendar day in Central time.

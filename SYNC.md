@@ -116,6 +116,17 @@ never falls back to a name search.
   the bill until it is enacted or dies. `promise_id` and `what_it_does` are never sent, so a link
   to a promise and any hand-written explanation are kept. A bill without an introduced date is
   skipped and noted, never dated "today".
+- **Employer spellings are grouped (issue #37).** Donors write their employer many ways
+  (GOOGLE, GOOGLE LLC, GOOGLE, INC.). Before the Donors' employers tile picks its top 10, FEC and
+  TEC totals are added up by a key (`employerKey` in `employers.ts`): upper case, periods,
+  commas and apostrophes dropped, "&" read as AND, a leading THE dropped, and trailing legal
+  endings (LLC, LLP, LLLP, PLLC, LP, INC, INCORPORATED, CORP, CORPORATION, CO, LTD, LIMITED, PC)
+  dropped. Nothing else is merged: GOOGLE and ALPHABET, or UNIVERSITY OF TEXAS and UNIVERSITY OF
+  TEXAS AT AUSTIN, stay separate. The group shows the spelling with the largest total. Placeholders
+  (NOT EMPLOYED, SELF-EMPLOYED, RETIRED, NONE, N/A, INFORMATION REQUESTED and the like,
+  `NOT_AN_EMPLOYER`) are left out. FEC employers are read up to `FEC_EMPLOYER_PAGES` pages of 100,
+  so spellings below the first page still count. TEC parts keep each raw spelling; the grouping
+  happens when the summary is rebuilt, which every TEC run does.
 - **Every other record is insert-only.** House and Senate Journal votes, TLO authored bills, and the
   governor's actions are written with `ignoreDuplicates`, so a row checked or corrected by hand is
   never overwritten. Events are the other exception: they are refreshed (see Events below).
@@ -445,6 +456,7 @@ The Events page's footer shows the last Sync time.
 | Governor posts per batch | 80 | `MAX_POSTS_PER_CALL` |
 | Requests to the TEC | 10 per run, 6 seconds apart; none after a refusal | `MAX_TEC_REQUESTS_PER_RUN`, `TEC_REQUEST_GAP_MS` |
 | TEC contribution rows parsed per call | 50,000 | `TEC_ROWS_PER_CALL` |
+| FEC employer pages per cycle | 5 pages of 100 spellings | `FEC_EMPLOYER_PAGES` |
 | Excerpts per post and topic | 10 | `MAX_FINDINGS_PER_TEXT_TOPIC` |
 | Bill actions queued | Last 30 days | `BILL_ACTION_WINDOW_DAYS` |
 | Requests per events stage, one at a time | Law texts: 1 (senator) to 3 (each distinct law page once). TLO calendars: 1. TLO hearings: the member page plus 2 feeds. Senate floor: the floor schedule plus 2 schedule years. Senate hearings: member data plus hearings. | `events_*.ts` |
@@ -462,14 +474,14 @@ deno test --allow-read --node-modules-dir=none supabase/functions/tx_sync/tests/
 deno run --allow-net --allow-env=DATA_GOV_KEY --node-modules-dir=none scripts/sync-live-check.ts
 ```
 
-The tests run on real pages saved from each source (`tests/fixtures`): 64 tests, of which G1 to G10
+The tests run on real pages saved from each source (`tests/fixtures`): 69 tests, of which G1 to G10
 cover the event sources, the refresh rule, "Not loaded yet", and hearing bill links. S3 checks that
 no stage reads a campaign site, its sitemap, its pages or its events page, and that the Events page
 names no campaign source as "not loaded". G2 also covers
 every TLO feed as the live site served it between sessions (2026-11-09 and 2026-11-10), an item in an
 unknown format, and a Sync run on an empty House calendars feed. B1 also checks that a TEC file
 read in batches, with the carry passed as JSON between calls, adds up to the same parts as one read,
-that matching lines come in file order whatever the chunking, that rows of other filers and of replaced reports are dropped before they are parsed, and that a report is looked for in files whose first rows are out of date order (issue #31). CI runs them on every pull request. Strip any keys a
+that matching lines come in file order whatever the chunking, that rows of other filers and of replaced reports are dropped before they are parsed, and that a report is looked for in files whose first rows are out of date order (issue #31). B3 checks that employer spellings group without merging different employers, that placeholders stay out, and that FEC employer pages are read and capped (issue #37). CI runs them on every pull request. Strip any keys a
 saved page embeds before committing it (GitHub push protection blocks them). The live check reads the real sources and prints statistics; it writes nothing. Its `events`
 section (`scripts/sync-live-check.ts events`) prints, for each event source, how many items it parsed
 against how many the page lists, and a sample. For TLO's feeds it also prints the "nothing posted" item

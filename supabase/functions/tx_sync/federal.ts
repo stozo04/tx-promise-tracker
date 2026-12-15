@@ -13,6 +13,7 @@ import {
   type Politician,
   upsert,
 } from "./shared.ts";
+import { type EmployerTotal, groupEmployers } from "./employers.ts";
 
 function needKey(ctx: Ctx) {
   if (!ctx.dataGovKey) throw new Error("The api.data.gov key is not set (TX_DATA_GOV_API_KEY or tx_private_settings.data_gov_api_key).");
@@ -34,9 +35,18 @@ export function fecCycles(electionDate: string | null, today: Date) {
   return cycles;
 }
 
-// Values donors put in the employer box that are not an employer.
-const NOT_AN_EMPLOYER =
-  /^(NOT[ -]?EMPLOYED|UNEMPLOYED|NONE|NULL|N\/?A|SELF[ -]?EMPLOYED|SELF|RETIRED|HOMEMAKER|STUDENT|INFORMATION REQUESTED.*|REQUESTED|-+)$/i;
+export const FEC_EMPLOYER_PAGES = 5;
+
+export async function fecEmployers(http: Http, firstUrl: string, maxPages = FEC_EMPLOYER_PAGES) {
+  const rows = new Map<string, EmployerTotal>();
+  for (let page = 1; page <= maxPages; page++) {
+    const body = (await http.json(`${firstUrl}&page=${page}`)) as Json & { pagination?: { pages?: number } };
+    const results = (body.results ?? []) as { employer: string | null; total: number }[];
+    for (const row of results) if (row.employer && !rows.has(row.employer)) rows.set(row.employer, { employer: row.employer, total: row.total });
+    if (results.length === 0 || page >= (body.pagination?.pages ?? 0)) break;
+  }
+  return groupEmployers(rows.values());
+}
 
 type Json = Record<string, unknown> & { results?: Record<string, unknown>[] };
 
@@ -65,18 +75,13 @@ export async function fec(ctx: Ctx, p: Politician) {
     }
     let stateTotal: number | null = null;
     let inState: number | null = null;
-    let employers: { employer: string; total: number }[] = [];
+    let employers: EmployerTotal[] = [];
     if (committeeId) {
       const byState = (((await ctx.http.json(`${base}/schedules/schedule_a/by_state/?committee_id=${committeeId}&cycle=${cycle}&per_page=100&${key}`)) as Json)
         .results ?? []) as { state: string; total: number }[];
       stateTotal = byState.reduce((sum, row) => sum + row.total, 0);
       inState = byState.filter((row) => row.state === "TX").reduce((sum, row) => sum + row.total, 0);
-      employers = ((((await ctx.http.json(
-        `${base}/schedules/schedule_a/by_employer/?committee_id=${committeeId}&cycle=${cycle}&sort=-total&per_page=50&${key}`,
-      )) as Json).results ?? []) as { employer: string | null; total: number }[])
-        .filter((row) => row.employer && !NOT_AN_EMPLOYER.test(row.employer.trim()))
-        .slice(0, 10)
-        .map((row) => ({ employer: row.employer!, total: row.total }));
+      employers = await fecEmployers(ctx.http, `${base}/schedules/schedule_a/by_employer/?committee_id=${committeeId}&cycle=${cycle}&sort=-total&per_page=100&${key}`);
     }
     await upsert(
       ctx.db,
