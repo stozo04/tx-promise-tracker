@@ -18,11 +18,10 @@
 //      each linked to the TEC report it came from, the same way the FEC data is shown.
 // Reports a later report replaced (infoOnlyFlag = Y) are left out.
 import { fecCycles } from "./federal.ts";
+import { groupEmployers, isEmployer } from "./employers.ts";
 import { bump, type Ctx, type Politician, upsert } from "./shared.ts";
 import { csvFields, csvReader, entryText, grepLines, listZip, TecRefused, type ZipEntry } from "./tec_zip.ts";
 
-const NOT_AN_EMPLOYER =
-  /^(NOT[ -]?EMPLOYED|UNEMPLOYED|NONE|NULL|N\/?A|SELF[ -]?EMPLOYED|SELF|RETIRED|HOMEMAKER|STUDENT|INFORMATION REQUESTED.*|REQUESTED|BEST EFFORTS.*|-+)$/i;
 const TOP_GIFTS = 100;
 const TOP_EMPLOYERS_PER_PART = 300;
 
@@ -110,7 +109,7 @@ export function partBuilder(from: Part[] = []) {
       if (row.contributorStreetStateCd === "TX") part.in_state_total += amount;
       const individual = row.contributorPersentTypeCd === "INDIVIDUAL";
       const employer = row.contributorEmployer?.trim();
-      if (individual && employer && !NOT_AN_EMPLOYER.test(employer)) {
+      if (individual && isEmployer(employer)) {
         const name = employer.toUpperCase();
         part.employers[name] = (part.employers[name] ?? 0) + amount;
       }
@@ -218,10 +217,7 @@ export function summarize(politicianId: string, cycle: number, reports: TecRepor
       individual_itemized: Math.round((receipts - unitemized) * 100) / 100,
       state_itemized_total: used.length ? sum(used.map((p) => Number(p.itemized_total))) : null,
       in_state_itemized: used.length ? sum(used.map((p) => Number(p.in_state_total))) : null,
-      top_employers: Object.entries(employers)
-        .sort((a, b) => b[1] - a[1])
-        .slice(0, 10)
-        .map(([employer, total]) => ({ employer, total: Math.round(total * 100) / 100 })),
+      top_employers: groupEmployers(Object.entries(employers).map(([employer, total]) => ({ employer, total }))),
       coverage_end_date: latest.period_end,
       source_name: "Texas Ethics Commission",
       source_url: tecReportUrl(latest.report_id, latest.received_on),
