@@ -127,11 +127,6 @@ export async function fec(ctx: Ctx, p: Politician) {
   if (giftsRead) bump(ctx.log, "fec_contributions_removed", await removeReplacedGifts(ctx, p.id, kept));
 }
 
-/**
- * The FEC lists a gift once for every version of the report that carries it, so an amended report
- * repeats every gift of the original. Only the newest filing of each report counts, and a gift with
- * the same transaction ID, donor, date and amount in two reports is listed once.
- */
 export function latestFiledGifts(rows: Record<string, unknown>[]) {
   const reportOf = (row: Record<string, unknown>) => `${row.report_year ?? ""}:${row.report_type ?? ""}`;
   const newest = new Map<string, number>();
@@ -150,7 +145,6 @@ export function latestFiledGifts(rows: Record<string, unknown>[]) {
   });
 }
 
-/** FEC gifts stored on an earlier run that this run no longer lists, such as rows of a replaced report. */
 async function removeReplacedGifts(ctx: Ctx, politicianId: string, kept: string[]) {
   const { data, error } = await ctx.db.from("tx_contributions").select("external_id").eq("politician_id", politicianId).like("external_id", "fec:%");
   if (error) throw new Error(`tx_contributions: ${error.message}`);
